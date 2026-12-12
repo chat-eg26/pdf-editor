@@ -1,44 +1,46 @@
 import streamlit as st
 from streamlit_quill import st_quill
-from pdf2docx import Converter
-import mammoth
+import fitz  # PyMuPDF
+import pytesseract
+from PIL import Image
 from weasyprint import HTML
-from bs4 import BeautifulSoup
-import re
+import io
+import base64
 
 st.set_page_config(page_title="محرر PDF المرئي", layout="wide")
-st.title("محرر مستندات PDF (واجهة تشبه Word)")
+st.title("محرر مستندات PDF (قراءة ذكية وتعديل حر)")
 
-def fix_arabic_line(text):
-    # فصل الكلمات العربية الملتصقة ببعضها (مثل: إيصالالتحويل -> إيصال التحويل)
-    text = re.sub(r'([ء-ي])(ال[ء-ي]{2,})', r'\1 \2', text)
-    text = re.sub(r'(إيصال|تفاصيل|اسم|رقم|حالة|نوع|تاريخ|سبب|مبلغ|اجمالي|العمولة|العملة|البنك|الحساب|المرسل|المستفيد|التحويل|الطلب|الداخلي|المرجعي)([ء-ي])', r'\1 \2', text)
-    text = re.sub(r'([ء-ي])(إيصال|تفاصيل|اسم|رقم|حالة|نوع|تاريخ|سبب|مبلغ|اجمالي|العمولة|العملة|البنك|الحساب|المرسل|المستفيد|التحويل|الطلب|الداخلي|المرجعي)', r'\1 \2', text)
+def extract_clean_content(pdf_bytes):
+    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    html_parts = []
     
-    # إصلاح ترتيب الجمل العربية المعكوسة (التي كُتبت من اليسار لليمين في الـ PDF)
-    words = text.split()
-    arabic_words = [w for w in words if re.search(r'[ء-ي]', w)]
-    if len(arabic_words) > 1:
-        # عكس ترتيب الكلمات العربية فقط مع الإبقاء على الأرقام والإنجليزية في مكانها
-        rev_arabic = arabic_words[::-1]
-        idx = 0
-        fixed_words = []
-        for w in words:
-            if re.search(r'[ء-ي]', w):
-                fixed_words.append(rev_arabic[idx])
-                idx += 1
-            else:
-                fixed_words.append(w)
-        return " ".join(fixed_words)
-    return text
-
-def clean_html_arabic(html_str):
-    soup = BeautifulSoup(html_str, "html.parser")
-    for text_node in soup.find_all(string=True):
-        if re.search(r'[ء-ي]', text_node):
-            fixed = fix_arabic_line(str(text_node))
-            text_node.replace_with(fixed)
-    return str(soup)
+    for page_num in range(len(doc)):
+        page = doc[page_num]
+        
+        # 1. استخراج الصور الموجودة في الصفحة (مثل الشعارات والأختام)
+        for img_info in page.get_images(full=True):
+            xref = img_info[0]
+            base_image = doc.extract_image(xref)
+            img_bytes = base_image["image"]
+            img_ext = base_image["ext"]
+            # تجاهل الخلفيات الكبيرة جداً والتركيز على الشعارات والأيقونات
+            if base_image["width"] < 1000 and base_image["height"] < 1000:
+                b64_img = base64.b64encode(img_bytes).decode()
+                html_parts.append(f'<p style="text-align: center;"><img src="data:image/{img_ext};base64,{b64_img}" style="max-width: 180px;"/></p>')
+        
+        # 2. تحويل الصفحة إلى صورة عالية الدقة وقراءتها بصرياً (OCR) لمنع تلاصق أو عكس الحروف العربية
+        pix = page.get_pixmap(dpi=300)
+        img = Image.open(io.BytesIO(pix.tobytes("png")))
+        
+        # قراءة العربي والإنجليزي معاً بدقة عالية
+        text = pytesseract.image_to_string(img, lang="ara+eng", config="--psm 6")
+        
+        for line in text.split("\n"):
+            clean_line = line.strip()
+            if clean_line:
+                html_parts.append(f'<p dir="auto">{clean_line}</p>')
+                
+    return "".join(html_parts)
 
 uploaded_pdf = st.file_uploader("ارفع ملف الـ PDF هنا", type=["pdf"])
 
@@ -46,20 +48,11 @@ if uploaded_pdf:
     file_id = f"{uploaded_pdf.name}_{uploaded_pdf.size}"
     
     if st.session_state.get("current_file") != file_id:
-        with open("input.pdf", "wb") as f:
-            f.write(uploaded_pdf.getbuffer())
-
-        cv = Converter("input.pdf")
-        cv.convert("temp.docx")
-        cv.close()
-
-        with open("temp.docx", "rb") as docx_file:
-            result = mammoth.convert_to_html(docx_file)
-            cleaned_html = clean_html_arabic(result.value)
-            st.session_state.html_content = cleaned_html
+        with st.spinner("جاري قراءة الملف وضبط النصوص العربية والإنجليزية بدقة..."):
+            st.session_state.html_content = extract_clean_content(uploaded_pdf.read())
             st.session_state.current_file = file_id
 
-    st.info("عدل النص بحرية تامة أدناه كأنك في برنامج Word:")
+    st.info("عدل، امسح، أو أضف أي نص أو صورة بحرية تامة أدناه:")
 
     toolbar_options = [
         [{"header": [1, 2, 3, False]}],
@@ -86,19 +79,14 @@ if uploaded_pdf:
             <style>
                 body {{
                     font-family: 'DejaVu Sans', 'Arial', sans-serif;
-                    line-height: 1.6;
-                    padding: 20px;
+                    line-height: 1.7;
+                    padding: 25px;
                     direction: rtl;
                     text-align: right;
+                    font-size: 14px;
                 }}
-                table {{
-                    width: 100%;
-                    border-collapse: collapse;
-                    margin-bottom: 15px;
-                }}
-                td, th {{
-                    border: 1px solid #999;
-                    padding: 8px;
+                p {{
+                    margin: 6px 0;
                 }}
                 img {{
                     max-width: 100%;

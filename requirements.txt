@@ -1,8 +1,6 @@
 streamlit
 streamlit-quill
-pdf2docx
-python-docx
 pymupdf
-mammoth
+pytesseract
+pillow
 weasyprint
-beautifulsoup4

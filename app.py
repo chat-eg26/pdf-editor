@@ -1,68 +1,96 @@
 import streamlit as st
+from streamlit_quill import st_quill
+import fitz  # PyMuPDF
 from pdf2docx import Converter
-from docx import Document
-from docx.shared import Inches
-from docx.enum.text import WD_ALIGN_PARAGRAPH
-import subprocess
+import mammoth
+from weasyprint import HTML
 import os
 
-st.set_page_config(page_title="محرر ملفات PDF", layout="wide")
-st.title("تعديل ملفات PDF (عربي وإنجليزي) بالكامل")
+st.set_page_config(page_title="محرر PDF المرئي", layout="wide")
+st.title("محرر مستندات PDF (واجهة تشبه Word)")
 
 uploaded_pdf = st.file_uploader("ارفع ملف الـ PDF هنا", type=["pdf"])
 
 if uploaded_pdf:
-    with open("input.pdf", "wb") as f:
-        f.write(uploaded_pdf.getbuffer())
+    file_id = f"{uploaded_pdf.name}_{uploaded_pdf.size}"
+    
+    if st.session_state.get("current_file") != file_id:
+        with open("input.pdf", "wb") as f:
+            f.write(uploaded_pdf.getbuffer())
 
-    if "converted" not in st.session_state:
+        # تحويل PDF إلى Word مع الحفاظ على التنسيق والجداول والصور
         cv = Converter("input.pdf")
-        cv.convert("editable.docx")
+        cv.convert("temp.docx")
         cv.close()
-        st.session_state.converted = True
 
-    doc = Document("editable.docx")
+        # تحويل Word إلى HTML لعرضه داخل المحرر المرئي
+        with open("temp.docx", "rb") as docx_file:
+            result = mammoth.convert_to_html(docx_file)
+            st.session_state.html_content = result.value
+            st.session_state.current_file = file_id
 
-    st.subheader("1. تعديل أو حذف الأسطر الموجودة")
-    st.info("يمكنك تعديل أي كلمة أو جملة، أو مسح محتوى السطر بالكامل لحذفه.")
+    st.info("عدل النص بحرية تامة أدناه (تغيير الخط، الحجم، الألوان، المسح، الإضافة، أو إدراج صورة) كأنك في برنامج Word:")
 
-    paragraphs_data = []
-    for i, p in enumerate(doc.paragraphs):
-        if p.text.strip():
-            new_text = st.text_input(f"سطر {i+1}", value=p.text, key=f"p_{i}")
-            paragraphs_data.append((p, new_text))
+    # شريط أدوات متكامل يشبه Word
+    toolbar_options = [
+        [{"header": [1, 2, 3, False]}],
+        ["bold", "italic", "underline", "strike"],
+        [{"color": []}, {"background": []}],
+        [{"align": []}, {"direction": "rtl"}],
+        [{"list": "ordered"}, {"list": "bullet"}],
+        ["image", "clean"]
+    ]
 
-    st.subheader("2. إضافة سطر جديد")
-    new_line = st.text_input("اكتب النص الجديد هنا (اتركه فارغاً إذا لم ترد الإضافة)")
-    is_arabic = st.checkbox("محاذاة لليمين (للغة العربية)", value=True)
+    # المحرر المرئي المفتوح
+    edited_html = st_quill(
+        value=st.session_state.html_content,
+        html=True,
+        toolbar=toolbar_options,
+        key="word_like_editor"
+    )
 
-    st.subheader("3. إضافة صورة في نهاية الملف")
-    uploaded_img = st.file_uploader("اختر صورة لإضافتها (اختياري)", type=["png", "jpg", "jpeg"])
-    img_width = st.slider("عرض الصورة بالبوصة", 1.0, 6.0, 3.0)
+    if st.button("حفظ وتحميل الملف بصيغة PDF"):
+        # تغليف المحتوى بتنسيق يدعم العربية والإنجليزية والحدود بشكل سليم
+        full_html = f"""
+        <!DOCTYPE html>
+        <html dir="auto">
+        <head>
+            <meta charset="utf-8">
+            <style>
+                body {{
+                    font-family: 'DejaVu Sans', 'Arial', sans-serif;
+                    line-height: 1.6;
+                    padding: 20px;
+                    direction: auto;
+                }}
+                table {{
+                    width: 100%;
+                    border-collapse: collapse;
+                    margin-bottom: 15px;
+                }}
+                td, th {{
+                    border: 1px solid #999;
+                    padding: 8px;
+                }}
+                img {{
+                    max-width: 100%;
+                    height: auto;
+                }}
+            </style>
+        </head>
+        <body>
+            {edited_html}
+        </body>
+        </html>
+        """
 
-    if st.button("حفظ التعديلات وتحميل الـ PDF الجديد"):
-        for p, updated_text in paragraphs_data:
-            p.text = updated_text
+        HTML(string=full_html).write_pdf("final_output.pdf")
 
-        if new_line.strip():
-            added_p = doc.add_paragraph(new_line)
-            if is_arabic:
-                added_p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-
-        if uploaded_img:
-            with open("temp_img.png", "wb") as img_f:
-                img_f.write(uploaded_img.getbuffer())
-            doc.add_picture("temp_img.png", width=Inches(img_width))
-
-        doc.save("modified.docx")
-
-        subprocess.run(["libreoffice", "--headless", "--convert-to", "pdf", "modified.docx"])
-
-        with open("modified.pdf", "rb") as final_pdf:
-            st.success("تم التعديل بنجاح!")
+        with open("final_output.pdf", "rb") as pdf_out:
+            st.success("تم إنشاء ملف الـ PDF الجديد بنجاح!")
             st.download_button(
                 label="تحميل ملف الـ PDF المعدل",
-                data=final_pdf,
+                data=pdf_out,
                 file_name="edited_document.pdf",
                 mime="application/pdf"
             )

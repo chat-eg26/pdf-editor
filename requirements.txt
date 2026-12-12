@@ -5,3 +5,4 @@ python-docx
 pymupdf
 mammoth
 weasyprint
+beautifulsoup4

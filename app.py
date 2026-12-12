@@ -2,7 +2,7 @@ import streamlit as st
 from streamlit_quill import st_quill
 import fitz  # PyMuPDF
 import pytesseract
-from PIL import Image
+from PIL import Image, ImageEnhance
 from weasyprint import HTML
 import io
 import base64
@@ -17,27 +17,29 @@ def extract_clean_content(pdf_bytes):
     for page_num in range(len(doc)):
         page = doc[page_num]
         
-        # 1. استخراج الصور الموجودة في الصفحة (مثل الشعارات والأختام)
+        # 1. التقاط الشعار من مكان وجوده في الصفحة بخلفية بيضاء نظيفة (بدون مربع أسود)
         for img_info in page.get_images(full=True):
             xref = img_info[0]
-            base_image = doc.extract_image(xref)
-            img_bytes = base_image["image"]
-            img_ext = base_image["ext"]
-            # تجاهل الخلفيات الكبيرة جداً والتركيز على الشعارات والأيقونات
-            if base_image["width"] < 1000 and base_image["height"] < 1000:
-                b64_img = base64.b64encode(img_bytes).decode()
-                html_parts.append(f'<p style="text-align: center;"><img src="data:image/{img_ext};base64,{b64_img}" style="max-width: 180px;"/></p>')
+            rects = page.get_image_rects(xref)
+            for rect in rects:
+                if rect.width < 300 and rect.height < 300:
+                    # قص مكان الشعار من الصفحة المرسومة بخلفية بيضاء
+                    logo_pix = page.get_pixmap(clip=rect, dpi=250)
+                    b64_img = base64.b64encode(logo_pix.tobytes("png")).decode()
+                    html_parts.append(f'<p style="text-align: center;"><img src="data:image/png;base64,{b64_img}" style="max-width: 180px;"/></p>')
         
-        # 2. تحويل الصفحة إلى صورة عالية الدقة وقراءتها بصرياً (OCR) لمنع تلاصق أو عكس الحروف العربية
-        pix = page.get_pixmap(dpi=300)
-        img = Image.open(io.BytesIO(pix.tobytes("png")))
+        # 2. تصوير الصفحة بدقة عالية جداً (400 DPI) وتحسين التباين لقراءة الحروف بدقة
+        pix = page.get_pixmap(dpi=400)
+        img = Image.open(io.BytesIO(pix.tobytes("png"))).convert("L")
+        img = ImageEnhance.Contrast(img).enhance(2.0)
         
-        # قراءة العربي والإنجليزي معاً بدقة عالية
-        text = pytesseract.image_to_string(img, lang="ara+eng", config="--psm 6")
+        # قراءة النصوص مع تجاهل منطقة الشعار العلوية إن أمكن أو قراءة النصوص بدقة
+        text = pytesseract.image_to_string(img, lang="ara+eng", config="--psm 4")
         
         for line in text.split("\n"):
             clean_line = line.strip()
-            if clean_line:
+            # تجاهل السطر المشوه الناتج عن قراءة الشعار الزخرفي
+            if clean_line and len(clean_line) > 1 and "جندنسر" not in clean_line:
                 html_parts.append(f'<p dir="auto">{clean_line}</p>')
                 
     return "".join(html_parts)
@@ -48,11 +50,11 @@ if uploaded_pdf:
     file_id = f"{uploaded_pdf.name}_{uploaded_pdf.size}"
     
     if st.session_state.get("current_file") != file_id:
-        with st.spinner("جاري قراءة الملف وضبط النصوص العربية والإنجليزية بدقة..."):
+        with st.spinner("جاري قراءة الملف بدقة عالية..."):
             st.session_state.html_content = extract_clean_content(uploaded_pdf.read())
             st.session_state.current_file = file_id
 
-    st.info("عدل، امسح، أو أضف أي نص أو صورة بحرية تامة أدناه:")
+    st.info("يمكنك تعديل أي كلمة أو رقم أو مسحه أو إضافة صور بحرية تامة أدناه:")
 
     toolbar_options = [
         [{"header": [1, 2, 3, False]}],

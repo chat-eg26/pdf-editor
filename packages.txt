@@ -1,1 +1,5 @@
 libreoffice
+tesseract-ocr
+tesseract-ocr-ara
+tesseract-ocr-eng
+poppler-utils

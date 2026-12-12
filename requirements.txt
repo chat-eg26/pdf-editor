@@ -1,4 +1,7 @@
 streamlit
+streamlit-quill
 pdf2docx
 python-docx
 pymupdf
+mammoth
+weasyprint
